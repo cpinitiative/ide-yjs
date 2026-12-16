@@ -4,7 +4,7 @@
 // Runs dist/ from a temporary directory so the server's database
 // (../yjs.db relative to dist) and logs never touch the real ones, starts it
 // on a free port, then checks that two websocket clients sync edits, that
-// docs persist across a restart, and that /copyFile works.
+// docs persist across a restart, and that /copyFile and /fileContent work.
 const { test } = require("node:test");
 const assert = require("node:assert");
 const { spawn } = require("node:child_process");
@@ -213,6 +213,17 @@ test("server syncs, persists and copies docs", async (t) => {
   );
   await close(d);
 
+  // /fileContent returns a doc's code as plain text
+  res = await fetch(`http://127.0.0.1:${port}/fileContent/copy.cpp`);
+  const content = await res.text();
+  assert.strictEqual(res.status, 200, content);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  assert.strictEqual(content, expected);
+  res = await fetch(`http://127.0.0.1:${port}/fileContent/missing.cpp`);
+  assert.strictEqual(res.status, 404);
+  res = await fetch(`http://127.0.0.1:${port}/fileContent/bad%20name`);
+  assert.strictEqual(res.status, 400);
+
   assert.ok(server.exitCode === null, "server crashed:\n" + server.output());
 });
 
@@ -246,6 +257,12 @@ test("production mode serves plain http on HOST/PORT", async (t) => {
     body: JSON.stringify({ sourceFile: "prod.cpp", targetFile: "p2.cpp" }),
   });
   assert.strictEqual(res.status, 401);
+
+  // /fileContent is read-only and needs no key
+  await sleep(500);
+  const content = await fetch(`http://127.0.0.1:${port}/fileContent/prod.cpp`);
+  assert.strictEqual(content.status, 200);
+  assert.ok((await content.text()).startsWith("// prod\n"));
 
   assert.ok(server.exitCode === null, "server crashed:\n" + server.output());
 });
