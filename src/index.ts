@@ -97,6 +97,40 @@ app.post("/copyFile", (req, res) => {
   })();
 });
 
+// Returns the code of a file as plain text, so the IDE can read a file (for
+// example a template) without opening a websocket and syncing the whole doc.
+// Like the websocket, this needs no key: anyone who knows the file name can
+// already read the doc. Reads the last saved state, which trails live edits by
+// a few seconds.
+app.get("/fileContent/:fileName", (req, res) => {
+  (async () => {
+    const { fileName } = req.params;
+
+    if (!fileName.match(/^[a-zA-Z0-9_\-\.]+$/)) {
+      dogstatsd.increment("yjs.api.file_content", 1, [
+        "result:invalid-file-name",
+      ]);
+      res.status(400).send("Invalid file name");
+      return;
+    }
+
+    const doc = await sqlite_persistence.loadYDoc(fileName);
+    if (!doc.getMap("isInitialized").get("isInitialized")) {
+      dogstatsd.increment("yjs.api.file_content", 1, [
+        "result:file-doesnt-exist",
+      ]);
+      res.status(404).send("File doesn't exist");
+      return;
+    }
+
+    dogstatsd.increment("yjs.api.file_content", 1, ["result:ok"]);
+    res.type("text/plain").send(doc.getText("monaco").toString());
+  })().catch((e) => {
+    logger.error("Failed to get file content", e);
+    res.status(500).send("Internal server error");
+  });
+});
+
 // Save open docs before exiting, so restarts (including PM2's
 // max_memory_restart) don't lose the last few seconds of edits.
 const shutdown = (signal: string, code: number) => {
